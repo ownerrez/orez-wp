@@ -134,8 +134,15 @@ class OwnerRez_ShortCodes {
             catch (Throwable $ex) {
                 error_log("OwnerRez shortcode: " . $ex->getMessage());
 
-                if (current_user_can('manage_options'))
-                    return '[OwnerRez: ' . esc_html($ex->getMessage()) . ']';
+                if (current_user_can('manage_options')) {
+                    $detail = $ex->getMessage();
+                    $apiMessage = $ex instanceof \OwnerRez\Api\Exception ? OwnerRez_Admin::api_message($ex) : null;
+
+                    if ($apiMessage !== null && $apiMessage !== $detail)
+                        $detail .= ': ' . $apiMessage;
+
+                    return '[OwnerRez: ' . esc_html($detail) . ']';
+                }
 
                 return '[' . esc_html__('This content is unavailable right now.', 'ownerrez') . ']';
             }
@@ -167,13 +174,16 @@ class OwnerRez_ShortCodes {
     }
 
     /**
-     * Applies a format with one d, f or s conversion and literal text around it, e.g. "%d", "$%01.0f" or "%.2f nights".
+     * Applies a sprintf format with exactly one conversion and literal text around it, e.g. "%d", "$%01.0f" or "%.2f nights".
+     * The result is escaped, so HTML in the format prints as text.
      */
     function apply_format($format, $value)
     {
         $format = (string)$format;
 
-        if (!preg_match('/^(?:[^%]|%%)*%[-+ 0]{0,3}\d{0,3}(?:\.\d{1,3})?[dfs](?:[^%]|%%)*$/', $format))
+        // one conversion: optional 1$, up to three flags (incl. 'x padding), width up to 3 digits, precision up to 53
+        if (!preg_match('/^(?:[^%]|%%)*%(?:1\$)?(?:[-+ 0]|\'.){0,3}\d{0,3}(?:\.(\d{1,2}))?[bcdeEfFgGosuxX](?:[^%]|%%)*$/', $format, $m)
+            || (isset($m[1]) && $m[1] !== '' && (int)$m[1] > 53))
             return '[' . esc_html__('Invalid format', 'ownerrez') . ']';
 
         try {
@@ -230,7 +240,7 @@ class OwnerRez_ShortCodes {
 
         $resource = $this->api->send_request($resourceName, $verb, $action, $id, $query, $body);
 
-        if ($resource == null) {
+        if ($resource === null) {
             return "[No record found in " . esc_html($resourceName) . " with the id '" . esc_html($attrs["id"]) . "']";
         }
 

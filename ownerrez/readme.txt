@@ -2,6 +2,7 @@
 Contributors: ownerrez
 Requires at least: 5.4
 Tested up to: 6.9.1
+Requires PHP: 7.4
 Stable tag: 1.3.1
 License: MIT
 License URI: https://github.com/ownerrez/orez-wp/blob/master/LICENSE
@@ -33,10 +34,12 @@ Please submit questions or problems to [help@ownerrez.com](mailto:help@ownerrez.
 == Changelog ==
 = 1.3.1 =
 - Improved input and output handling on the settings page, in shortcodes and in the cache webhook.
-- The Personal Access Token field on the settings page is now left blank; leave it blank when saving to keep the saved token.
+- The Personal Access Token field on the settings page is now left blank; leave it blank when saving to keep the saved token. Enter the token again when you change the username or the API Root Url.
 - Shortcode errors show visitors a short message; administrators still see the details.
+- Requires PHP 7.4 or later, as the bundled OwnerRez API library already did.
 - **Breaking** Guest instruction fields (`directions`, `checkInInstructions`, `internetInfo`, `houseManual`, `wifiNetwork`, `wifiPassword`, `backupEntryInstructions`) are no longer available to the `field` and `json` shortcode attributes. Use `gettingThere` for public directions.
-- **Breaking** The `format` attribute accepts one number or text placeholder with optional text around it, such as `%d`, `$%01.0f` or `%.2f nights`.
+- **Breaking** The `format` attribute takes exactly one placeholder with optional text around it, such as `%d`, `$%01.0f` or `%.2f nights`, and shows any HTML in it as text. It applies to number fields; text fields show their value as before. Any other format shows `[Invalid format]`.
+- **Breaking** The API Root Url must be a full `https` address (`http` is also accepted when the WordPress environment type is not `production`).
 - **Breaking** Photo carousel videos play only from `http` and `https` links.
 
 = 1.3.0 =

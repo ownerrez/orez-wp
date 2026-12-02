@@ -104,10 +104,10 @@ class OwnerRez_Public {
 	}
 
     /**
-     * Returns the webhook name after "/ownerrez/" in the request path, or null when the request is not a webhook.
+     * Returns "clear-transients" when the request path is the cache-clear webhook, or null so WordPress routes the request.
      *
      * Sites registered before 1.3.1 stored wp_guess_url() . "/ownerrez", and newer ones store home_url('/ownerrez'),
-     * so both the home and site URL bases match, plus the bare /ownerrez/clear-transients a root install received.
+     * so the webhook answers under both the home and site URL bases, plus the bare /ownerrez/clear-transients a root install received.
      */
     private function get_webhook_name() {
         if (!isset($_SERVER["REQUEST_URI"]) || !is_string($_SERVER["REQUEST_URI"]))
@@ -118,20 +118,15 @@ class OwnerRez_Public {
         if (!is_string($path) || $path === '')
             return null;
 
-        if (untrailingslashit($path) === '/ownerrez/clear-transients')
-            return 'clear-transients';
+        $path = untrailingslashit($path);
 
-        $bases = array_unique(array_filter(array(
-            wp_parse_url(home_url('/ownerrez/'), PHP_URL_PATH),
-            wp_parse_url(site_url('/ownerrez/'), PHP_URL_PATH),
-        )));
+        $webhookPaths = array_filter(array(
+            '/ownerrez/clear-transients',
+            wp_parse_url(home_url('/ownerrez/clear-transients'), PHP_URL_PATH),
+            wp_parse_url(site_url('/ownerrez/clear-transients'), PHP_URL_PATH),
+        ));
 
-        foreach ($bases as $base) {
-            if (strpos($path, $base) === 0)
-                return trim(substr($path, strlen($base)), " \t\r\n/");
-        }
-
-        return null;
+        return in_array($path, $webhookPaths, true) ? 'clear-transients' : null;
     }
 
     public function webhook() {
@@ -144,12 +139,6 @@ class OwnerRez_Public {
         send_nosniff_header();
 
         $result = new stdClass();
-
-        if ($webhook !== "clear-transients") {
-            $result->exception = "Unknown webhook";
-            wp_send_json($result, 404);
-        }
-
         $result->authorized = false;
         $result->succeeded = false;
 

@@ -136,7 +136,9 @@ class OwnerRez_Admin
 	private function redirect_status($status, $detail = null)
 	{
 		if ($status === self::STATUS_ERROR && $detail !== null) {
-			set_transient(self::status_detail_key(), substr((string)$detail, 0, 500), 5 * MINUTE_IN_SECONDS);
+			$detail = (string)$detail;
+			$detail = function_exists('mb_substr') ? mb_substr($detail, 0, 500, 'UTF-8') : substr($detail, 0, 500);
+			set_transient(self::status_detail_key(), $detail, 5 * MINUTE_IN_SECONDS);
 		}
 
 		wp_safe_redirect(self::settings_url($status));
@@ -144,7 +146,7 @@ class OwnerRez_Admin
 	}
 
 	/**
-	 * Accepts https roots; http only on a site whose environment type is "local".
+	 * Accepts an absolute https root with no query or fragment; http too on a site whose environment type isn't "production".
 	 */
 	private static function sanitize_api_root($value)
 	{
@@ -153,10 +155,19 @@ class OwnerRez_Admin
 		if ($value === '')
 			return self::DEFAULT_API_ROOT;
 
-		$allowHttp = function_exists('wp_get_environment_type') && wp_get_environment_type() === 'local';
-		$root = esc_url_raw($value, $allowHttp ? ["http", "https"] : ["https"]);
+		$allowHttp = function_exists('wp_get_environment_type') && wp_get_environment_type() !== 'production';
+		$schemes = $allowHttp ? ["http", "https"] : ["https"];
 
-		if ($root === '' || wp_parse_url($root, PHP_URL_HOST) == null)
+		$parts = wp_parse_url($value);
+
+		if (!is_array($parts) || empty($parts['scheme']) || empty($parts['host'])
+			|| !in_array(strtolower($parts['scheme']), $schemes, true)
+			|| isset($parts['query']) || isset($parts['fragment']) || isset($parts['user']) || isset($parts['pass']))
+			return null;
+
+		$root = esc_url_raw($value, $schemes);
+
+		if ($root === '')
 			return null;
 
 		return trailingslashit($root);
@@ -188,11 +199,11 @@ class OwnerRez_Admin
 		$savedToken = (string)get_option("ownerrez_token", '');
 		$savedRoot = (string)get_option("ownerrez_apiRoot", '');
 
-		// A blank token field keeps the saved token for the same account.
+		// A blank token field keeps the saved token for the same account and API root only, so it is never sent to a new host.
 		$token = $postedToken;
 		if ($token === '') {
-			if ($savedToken === '' || strcasecmp($savedUsername, $username) !== 0)
-				$this->redirect_status("connection-failure");
+			if ($savedToken === '' || strcasecmp($savedUsername, $username) !== 0 || untrailingslashit($apiRoot) !== untrailingslashit($savedRoot))
+				$this->redirect_status("token-required");
 
 			$token = $savedToken;
 		}
@@ -238,6 +249,24 @@ class OwnerRez_Admin
 		$this->redirect_status("success");
 	}
 
+	/**
+	 * The first message in an OwnerRez API error response, or null.
+	 */
+	public static function api_message($ex)
+	{
+		try {
+			$error = isset($ex->response) && is_object($ex->response) ? $ex->response->getJson() : null;
+		}
+		catch (Throwable $e) {
+			return null;
+		}
+
+		if (isset($error->messages) && is_array($error->messages) && isset($error->messages[0]) && is_string($error->messages[0]) && $error->messages[0] !== '')
+			return $error->messages[0];
+
+		return null;
+	}
+
 	private function handleException($ex)
 	{
 		error_log("OwnerRez: " . $ex->getMessage());
@@ -245,14 +274,7 @@ class OwnerRez_Admin
 		if ($ex->getCode() == 403)
 			$this->redirect_status("connection-blocked");
 
-		if ($ex->getCode() == 401)
-			$this->redirect_status("connection-failure");
-
-		$message = null;
-		$error = isset($ex->response) ? $ex->response->getJson() : null;
-
-		if (isset($error->messages) && is_array($error->messages) && isset($error->messages[0]) && is_string($error->messages[0]))
-			$message = $error->messages[0];
+		$message = self::api_message($ex);
 
 		if ($message !== null) {
 			foreach (self::API_MESSAGE_STATUSES as $prefix => $status) {

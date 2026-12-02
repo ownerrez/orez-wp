@@ -29,7 +29,8 @@ function orez_admin_status_notices()
         "feature-disabled" => array("error", __("We were unable to establish a connection. WordPress plugin feature has not been enabled.", "ownerrez")),
         "token-not-linked" => array("error", __("We were unable to establish a connection. Token is not linked to an external website. Make sure to use the token linked in the WordPress Plugin area.", "ownerrez")),
         "url-not-public" => array("error", __("We were unable to establish a connection. URL must point to a public address.", "ownerrez")),
-        "invalid-api-root" => array("error", __("The API Root Url must be a valid https address.", "ownerrez")),
+        "invalid-api-root" => array("error", __("The API Root Url must be a full https address with no query string, such as https://api.ownerrez.com/.", "ownerrez")),
+        "token-required" => array("error", __("Enter your Personal Access Token. It is needed when the username or API Root Url changes.", "ownerrez")),
         "error" => array("error", __("We were unable to establish a connection.", "ownerrez")),
     );
 }

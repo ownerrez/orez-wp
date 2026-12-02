@@ -17,6 +17,7 @@
  * Plugin URI:        https://www.ownerrez.com/support/wordpress
  * Description:       The official WordPress plugin for the OwnerRez API.
  * Version:           1.3.1
+ * Requires PHP:      7.4
  * Author:            OwnerRez, Inc.
  * Author URI:        https://www.ownerrez.com/
  * License:           MIT
