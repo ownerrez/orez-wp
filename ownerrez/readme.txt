@@ -2,7 +2,7 @@
 Contributors: ownerrez
 Requires at least: 5.4
 Tested up to: 6.9.1
-Stable tag: 1.3.0
+Stable tag: 1.3.1
 License: MIT
 License URI: https://github.com/ownerrez/orez-wp/blob/master/LICENSE
 Tags: vacation rental, property management, airbnb, vrbo, booking, listing, vr, rental, accomodation
@@ -31,6 +31,14 @@ Please submit questions or problems to [help@ownerrez.com](mailto:help@ownerrez.
 1. Complete the registration information (username and personal access token) under Settings -> OwnerRez
 
 == Changelog ==
+= 1.3.1 =
+- Improved input and output handling on the settings page, in shortcodes and in the cache webhook.
+- The Personal Access Token field on the settings page is now left blank; leave it blank when saving to keep the saved token.
+- Shortcode errors show visitors a short message; administrators still see the details.
+- **Breaking** Guest instruction fields (`directions`, `checkInInstructions`, `internetInfo`, `houseManual`, `wifiNetwork`, `wifiPassword`, `backupEntryInstructions`) are no longer available to the `field` and `json` shortcode attributes. Use `gettingThere` for public directions.
+- **Breaking** The `format` attribute accepts one number or text placeholder with optional text around it, such as `%d`, `$%01.0f` or `%.2f nights`.
+- **Breaking** Photo carousel videos play only from `http` and `https` links.
+
 = 1.3.0 =
 - **Breaking** Removed the "Custom AJAX" endpoint (the `ownerrez` admin-ajax action). This feature never left development and has been retired. If your site calls it, contact help@ownerrez.com before upgrading and we will help you move to a supported alternative.
 

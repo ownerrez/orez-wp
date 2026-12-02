@@ -1,5 +1,8 @@
 <?php
 
+if (!defined('ABSPATH')) {
+    exit;
+}
 
 class OwnerRez_ApiWrapper
 {
@@ -15,7 +18,7 @@ class OwnerRez_ApiWrapper
 
             if ($apiRoot == null || $username == null || $token == null)
             {
-                return '{ \'exception\': \'Configuration incomplete. Go to ' . get_bloginfo('url') . '/wp-admin/options-general.php?page=ownerrez to complete plugin setup.\' }';
+                return 'Configuration incomplete. Go to Settings > OwnerRez to complete plugin setup.';
             }
 
             $this->client = new \OwnerRez\Api\Client($username, $token, $apiRoot);
@@ -64,21 +67,18 @@ class OwnerRez_ApiWrapper
 
     function get_cachekey($resourceName, $verb, $action, $id, $query)
     {
-        $key = "orapi." . strtolower($resourceName);
+        // Keep the "orapi." prefix: OwnerRez_Public::clear_transients deletes by it.
+        $parts = array(
+            strtolower((string)$resourceName),
+            strtolower((string)$verb),
+            strtolower((string)$action),
+            (string)$id,
+            is_array($query) ? http_build_query($query) : (string)$query,
+            (string)get_option('ownerrez_apiRoot', ''),
+            strtolower((string)get_option('ownerrez_username', '')),
+        );
 
-        if ($id != null && strlen($id) > 0)
-            $key .= "." . strtolower($id);
-
-        if ($action != null && strlen($action) > 0)
-            $key .= "." . strtolower($action);
-
-        if ($query != null && is_array($query))
-            $key .= "." . join("&", $query);
-
-        if (strlen($key) > 40)
-            return substr($key, 0, 40);
-        else
-            return $key;
+        return "orapi.v2." . md5(implode("|", $parts));
     }
 
 }

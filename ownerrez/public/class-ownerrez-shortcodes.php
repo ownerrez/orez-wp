@@ -10,6 +10,10 @@
  * @subpackage OwnerRez/public
  */
 
+if (!defined('ABSPATH')) {
+    exit;
+}
+
 /**
  * The public-facing functionality of the plugin.
  *
@@ -86,9 +90,27 @@ class OwnerRez_ShortCodes {
         add_shortcode('ownerrez', array($this, 'shortcode'));
     }
 
+    /**
+     * Guest-only values OwnerRez sends for check-in; never published through a shortcode.
+     */
+    const guestOnlyFields = [
+        'wifiPassword', 'wifiNetwork', 'checkInInstructions', 'houseManual', 'internetInfo', 'directions', 'backupEntryInstructions',
+    ];
+
+    const shortcodeTypes = [
+        'property', 'listing', 'widget_amenities_list', 'widget_amenities_table', 'widget_amenities_category', 'widget_listing_details', 'widget_photo_carousel',
+    ];
+
+    /**
+     * Markup the API puts in amenity text (line breaks and emphasis).
+     */
+    const amenityTextTags = [
+        'br' => [], 'b' => [], 'strong' => [], 'em' => [], 'i' => [], 'p' => [],
+    ];
+
     public function shortcode($attrs, $content = "")
     {
-        $allAttrs = $attrs;
+        $allAttrs = is_array($attrs) ? $attrs : array();
         $attrs = shortcode_atts( array(
             'type' => null,
             'id' => null,
@@ -100,19 +122,66 @@ class OwnerRez_ShortCodes {
         if ($attrs["type"] != null)
         {
             try {
-                $f = 'type_' . $attrs["type"];
+                $type = strtolower(trim((string)$attrs["type"]));
 
-                if (method_exists($this, $f))
+                if (in_array($type, self::shortcodeTypes, true)) {
+                    $f = 'type_' . $type;
                     return $this->$f($attrs, $content, $allAttrs);
+                }
 
                 return '[The "type" attribute did not match any known shortcode type. Found: ' . esc_html($attrs["type"]) . ']';
             }
-            catch (Exception $ex) {
-                return json_encode($ex->getMessage());
+            catch (Throwable $ex) {
+                error_log("OwnerRez shortcode: " . $ex->getMessage());
+
+                if (current_user_can('manage_options'))
+                    return '[OwnerRez: ' . esc_html($ex->getMessage()) . ']';
+
+                return '[' . esc_html__('This content is unavailable right now.', 'ownerrez') . ']';
             }
         }
 
-        return 'OwnerRez Plugin version ' . $this->version;
+        return 'OwnerRez Plugin version ' . esc_html($this->version);
+    }
+
+    function amenity_text($text)
+    {
+        return wp_kses((string)$text, self::amenityTextTags);
+    }
+
+    function attr_text($text)
+    {
+        return esc_attr(trim(wp_strip_all_tags(preg_replace('/<br\s*\/?>/i', ' ', (string)$text))));
+    }
+
+    function remove_guest_only_fields($resource)
+    {
+        if (is_object($resource)) {
+            $resource = clone $resource;
+
+            foreach (self::guestOnlyFields as $field)
+                unset($resource->$field);
+        }
+
+        return $resource;
+    }
+
+    /**
+     * Applies a format with one d, f or s conversion and literal text around it, e.g. "%d", "$%01.0f" or "%.2f nights".
+     */
+    function apply_format($format, $value)
+    {
+        $format = (string)$format;
+
+        if (!preg_match('/^(?:[^%]|%%)*%[-+ 0]{0,3}\d{0,3}(?:\.\d{1,3})?[dfs](?:[^%]|%%)*$/', $format))
+            return '[' . esc_html__('Invalid format', 'ownerrez') . ']';
+
+        try {
+            return esc_html(sprintf($format, $value));
+        }
+        catch (Throwable $ex) {
+            return '[' . esc_html__('Invalid format', 'ownerrez') . ']';
+        }
     }
 
     function camelToTitle($camelStr)
@@ -128,9 +197,9 @@ class OwnerRez_ShortCodes {
         if (is_string($result))
             return $result;
         elseif (is_array($result))
-            return join(", ", $result);
+            return wp_kses_post(join(", ", array_filter($result, 'is_scalar')));
         elseif (array_key_exists("format", $additionalArgs))
-            return sprintf($additionalArgs["format"], $result);
+            return $this->apply_format($additionalArgs["format"], $result);
         elseif (is_numeric($result))
             return $result;
         else
@@ -153,64 +222,79 @@ class OwnerRez_ShortCodes {
 
     function get_resource($attrs, $resourceName, $id = null, $action = null, $query = null, $verb = null, $body = null)
     {
-        try {
-            if ($verb == null)
-                $verb = "get";
+        if (!is_int($id))
+            return is_string($id) ? $id : '';
 
-            $resource = $this->api->send_request($resourceName, $verb, $action, $id, $query, $body);
+        if ($verb == null)
+            $verb = "get";
 
-            if ($resource == null) {
-                return "[No record found in " . esc_html($resourceName) . " with the id '" . esc_html($attrs["id"]) . "']";
-            }
+        $resource = $this->api->send_request($resourceName, $verb, $action, $id, $query, $body);
 
-            if ($attrs["json"]) {
-                return json_encode($resource);
-            }
-            elseif ($attrs["field"] != null) {
-                $fieldParts = explode(',', $attrs["field"]);
-                $raw = (bool)$attrs["raw"];
+        if ($resource == null) {
+            return "[No record found in " . esc_html($resourceName) . " with the id '" . esc_html($attrs["id"]) . "']";
+        }
 
-                $output = $resource;
+        $resource = $this->remove_guest_only_fields($resource);
 
-                foreach ($fieldParts as $field)
+        if ($attrs["json"]) {
+            return wp_json_encode($resource, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+        }
+        elseif ($attrs["field"] != null) {
+            $fieldParts = explode(',', $attrs["field"]);
+            $raw = (bool)$attrs["raw"];
+
+            $output = $resource;
+
+            foreach ($fieldParts as $field)
+            {
+                $field = lcfirst(trim($field));
+
+                if (is_object($output) && property_exists($output, $field))
                 {
-                    $field = lcfirst($field);
+                    $output = $output->$field;
 
-                    if (property_exists($output, $field))
+                    if ($raw)
+                        continue;
+
+                    if (is_array($output))
                     {
-                        $output = $output->$field;
+                        foreach($output as &$val)
+                            if (is_string($val))
+                                $val = $this->camelToTitle($val);
+                        unset($val);
 
-                        if ($raw)
-                            continue;
-
-                        if (is_array($output))
-                        {
-                            foreach($output as &$val)
-                                if (is_string($val))
-                                    $val = $this->camelToTitle($val);
-
-                            $output = join(", ", $output);
-                        }
-                        else if (is_string($output)
-                            && !in_array($field, self::excludedFields)
-                            && stripos($field, 'url') === false // === so 0 doesn't match
-                        )
-                        {
-                            $output = $this->camelToTitle($output);
-                        }
+                        $output = join(", ", array_filter($output, 'is_scalar'));
                     }
-                    else
-                        return "[Unknown field: " . esc_html($field) . ". No such field found for type: " . esc_html($attrs["type"]) . "]";
+                    else if (is_string($output)
+                        && !in_array($field, self::excludedFields)
+                        && stripos($field, 'url') === false // === so 0 doesn't match
+                    )
+                    {
+                        $output = $this->camelToTitle($output);
+                    }
                 }
-
-                return $output;
+                else
+                    return "[Unknown field: " . esc_html($field) . ". No such field found for type: " . esc_html($attrs["type"]) . "]";
             }
 
-            return $resource;
+            if (is_string($output))
+                return wp_kses_post($output);
+
+            return $output;
         }
-        catch (\OwnerRez\Api\Exception $ex) {
-            return json_encode([ 'status' => 'error', 'exception' => $ex->__toString(), 'messages' => $ex->response->getJson()->messages ]);
-        }
+
+        return $resource;
+    }
+
+    /**
+     * Widgets render the whole record, so the field and json attributes don't apply to them.
+     */
+    function get_widget_resource($attrs, $resourceName, $id, $action = null, $query = null)
+    {
+        $attrs["field"] = null;
+        $attrs["json"] = false;
+
+        return $this->get_resource($attrs, $resourceName, $id, $action, $query);
     }
 
     function get_id($attrs, $trimLetters = "or")
@@ -219,7 +303,7 @@ class OwnerRez_ShortCodes {
         if ($trimLetters != null)
             $trimChars .= strtoupper($trimLetters).strtolower($trimLetters);
 
-        $id = intval(trim($attrs["id"], $trimChars));
+        $id = intval(trim((string)$attrs["id"], $trimChars));
 
         if ($id == null)
             return '[The "id" attribute is required for this shortcode. Expected: e.g. ' . esc_html($trimLetters) . '123456 or 123456. Found: ' . esc_html($attrs["id"]) . ']';
@@ -241,7 +325,10 @@ class OwnerRez_ShortCodes {
 
     function type_widget_amenities_list($attrs, $content, $additionalArgs)
     {
-        $listing = $this->get_resource($attrs, "listings", $this->get_id($attrs, "orp"), "summary");
+        $listing = $this->get_widget_resource($attrs, "listings", $this->get_id($attrs, "orp"), "summary");
+
+        if (!is_object($listing))
+            return $listing;
 
         if (property_exists($listing, "callOutAmenities")) {
             $list = "<ul class='ownerrez-callout-amenities-list'>";
@@ -251,7 +338,10 @@ class OwnerRez_ShortCodes {
                 if (property_exists($amenity, "title") && $amenity->title != $amenity->text)
                     $title = $amenity->title;
 
-                $list .= "<li title='" . $title . "'><i class='" . $amenity->icon . "'></i>" . $amenity->text . "</li>";
+                $icon = property_exists($amenity, "icon") ? $amenity->icon : "";
+                $text = property_exists($amenity, "text") ? $amenity->text : "";
+
+                $list .= "<li title='" . $this->attr_text($title) . "'><i class='" . esc_attr($icon) . "'></i>" . $this->amenity_text($text) . "</li>";
             }
 
             $list .= "</ul>";
@@ -264,13 +354,16 @@ class OwnerRez_ShortCodes {
 
     function type_widget_amenities_table($attrs, $content, $additionalArgs)
     {
-        $listing = $this->get_resource($attrs, "listings", $this->get_id($attrs, "orp"), "summary", ["includeDescriptions"=>"true", "includeAmenities"=>"true"]);
+        $listing = $this->get_widget_resource($attrs, "listings", $this->get_id($attrs, "orp"), "summary", ["includeDescriptions"=>"true", "includeAmenities"=>"true"]);
+
+        if (!is_object($listing))
+            return $listing;
 
         if (property_exists($listing, "amenities") && is_object($listing->amenities)) {
             $table = "<table class='ownerrez-amenities-table'><tbody>";
 
             foreach ($listing->amenities as $category => $amenities) {
-                $tr = "<tr><th class='ownerrez-amenities-table-category-name'>" . $this->camelToTitle(ucfirst($category)) . "</th><td class='ownerrez-amenities-table-category-items'>";
+                $tr = "<tr><th class='ownerrez-amenities-table-category-name'>" . esc_html($this->camelToTitle(ucfirst($category))) . "</th><td class='ownerrez-amenities-table-category-items'>";
                 $tr .= $this->get_amenities_list($amenities);
                 $tr .= "</td></tr>";
                 $table .= $tr;
@@ -292,7 +385,10 @@ class OwnerRez_ShortCodes {
         else
             return '[The "category" attribute is required for this shortcode.]';
 
-        $listing = $this->get_resource($attrs, "listings", $this->get_id($attrs, "orp"), "summary", ["includeDescriptions"=>"true", "includeAmenities"=>"true"]);
+        $listing = $this->get_widget_resource($attrs, "listings", $this->get_id($attrs, "orp"), "summary", ["includeDescriptions"=>"true", "includeAmenities"=>"true"]);
+
+        if (!is_object($listing))
+            return $listing;
 
         if (property_exists($listing, "amenityCategories") && is_array($listing->amenityCategories))
         {
@@ -313,20 +409,23 @@ class OwnerRez_ShortCodes {
 
     function type_widget_listing_details($attrs, $content, $additionalArgs)
     {
-        $listing = $this->get_resource($attrs, "listings", $this->get_id($attrs, "orp"), "summary", ["includeDescriptions"=>"true", "includeAmenities"=>"true"]);
+        $listing = $this->get_widget_resource($attrs, "listings", $this->get_id($attrs, "orp"), "summary", ["includeDescriptions"=>"true", "includeAmenities"=>"true"]);
+
+        if (!is_object($listing))
+            return $listing;
 
         if (property_exists($listing, "amenityCategories") && is_array($listing->amenityCategories))
         {
             $output = "<div class='ownerrez-listing-details'>";
 
             if (property_exists($listing, "amenitiesAdditionalInfo"))
-                $output .= "<div class='ownerrez-listing-details-additional-info'>" . $listing->amenitiesAdditionalInfo . "</div>";
+                $output .= "<div class='ownerrez-listing-details-additional-info'>" . wp_kses_post((string)$listing->amenitiesAdditionalInfo) . "</div>";
 
             $output .= "<table class='ownerrez-amenities-table'>";
 
             foreach ($listing->amenityCategories as $category)
             {
-                $output .= "<tr><th class='ownerrez-amenities-table-category-name'>" . $category->caption . "</th><td class='ownerrez-amenities-table-category-items'>";
+                $output .= "<tr><th class='ownerrez-amenities-table-category-name'>" . esc_html(property_exists($category, "caption") ? $category->caption : "") . "</th><td class='ownerrez-amenities-table-category-items'>";
                 $output .= $this->get_amenities_list($category->amenities);
                 $output .= "</td>";
             }
@@ -346,9 +445,10 @@ class OwnerRez_ShortCodes {
         $ul = "<ul class='ownerrez-amenities-list'>";
 
         foreach ($amenities as $amenity) {
-            $ul .= "<li class='ownerrez-amenities-list-item'>" . $this->camelToTitle(ucfirst($amenity->text));
-            if (!empty($amenity->title)) {
-                $ul .= '<i class="fas fa-info-circle" title="' . $amenity->title . '"></i>';
+            $text = is_object($amenity) && property_exists($amenity, "text") ? (string)$amenity->text : "";
+            $ul .= "<li class='ownerrez-amenities-list-item'>" . $this->amenity_text($this->camelToTitle(ucfirst($text)));
+            if (is_object($amenity) && !empty($amenity->title)) {
+                $ul .= '<i class="fas fa-info-circle" title="' . $this->attr_text($amenity->title) . '"></i>';
             }
             $ul .= "</li>";
         }
@@ -371,26 +471,41 @@ class OwnerRez_ShortCodes {
             $this->photoCarouselEnqueued = true;
         }
 
-        $images = $this->get_resource($attrs, "properties", $this->get_id($attrs, "orp"), "images");
+        $id = $this->get_id($attrs, "orp");
+        $images = $this->get_widget_resource($attrs, "properties", $id, "images");
 
-        $sliderUl = "<ul class='ownerrez-photo-carousel loading-slider' data-id='" . $this->get_id($attrs, "orp") . "'>";
+        if (!is_array($images))
+            return is_string($images) ? $images : "";
+
+        $sliderUl = "<ul class='ownerrez-photo-carousel loading-slider' data-id='" . esc_attr($id) . "'>";
 
         foreach ($images as &$image) {
+            if (!is_object($image))
+                continue;
+
             $caption = "";
             if (property_exists($image, "caption") && !is_null($image->caption))
-                $caption = htmlentities2($image->caption);
+                $caption = (string)$image->caption;
 
-            $srcUrl = $image->originalUrl;
+            $originalUrl = property_exists($image, "originalUrl") ? esc_url($image->originalUrl, ["http", "https"]) : "";
+            $srcUrl = $originalUrl;
             $posterAttr = "";
 
-            if (property_exists($image, "videoUrl") && !is_null($image->videoUrl)) {
-                $srcUrl = $image->videoUrl . (strpos($image->videoUrl, "?") ? "&" : "?") . 'mute=0&muted=false';
-                $posterAttr = " data-poster='" . $image->originalUrl . "'";
+            // Only http(s) video links play; anything else falls back to the still photo.
+            $videoUrl = property_exists($image, "videoUrl") && is_string($image->videoUrl) ? esc_url_raw(trim($image->videoUrl), ["http", "https"]) : "";
+            $hasVideo = $videoUrl !== "";
+
+            if ($hasVideo) {
+                $srcUrl = esc_url($videoUrl . (strpos($videoUrl, "?") ? "&" : "?") . 'mute=0&muted=false', ["http", "https"]);
+                $posterAttr = " data-poster='" . $originalUrl . "'";
             }
 
-            $sliderUl .= "<li data-thumb='" . $image->croppedUrl . "' data-src='" . $srcUrl . "'" . $posterAttr . "><img src='" . $image->largeUrl . "' alt='" . $caption . "' data-sub-html='.caption' style='width:100%;height:100%;object-fit:cover;' />";
+            $thumbUrl = property_exists($image, "croppedUrl") ? esc_url($image->croppedUrl, ["http", "https"]) : "";
+            $largeUrl = property_exists($image, "largeUrl") ? esc_url($image->largeUrl, ["http", "https"]) : "";
 
-            if (property_exists($image, "videoUrl") && !is_null($image->videoUrl)) {
+            $sliderUl .= "<li data-thumb='" . $thumbUrl . "' data-src='" . $srcUrl . "'" . $posterAttr . "><img src='" . $largeUrl . "' alt='" . esc_attr($caption) . "' data-sub-html='.caption' style='width:100%;height:100%;object-fit:cover;' />";
+
+            if ($hasVideo) {
                 $sliderUl .= '<svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid" focusable="false" aria-labelledby="Play video" role="img" class="lg-video-play-icon">
                         <title>Play video</title>
                         <circle cx="50%" cy="50%" r="48"></circle>
@@ -399,7 +514,7 @@ class OwnerRez_ShortCodes {
             }
 
             if (strlen($caption) > 0)
-                $sliderUl .= "<div class='caption'>" . $caption . "</div>";
+                $sliderUl .= "<div class='caption'>" . esc_html($caption) . "</div>";
 
             $sliderUl .= "</li>";
         }

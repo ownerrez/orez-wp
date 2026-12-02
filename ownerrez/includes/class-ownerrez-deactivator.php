@@ -10,6 +10,10 @@
  * @subpackage OwnerRez/includes
  */
 
+if (!defined('ABSPATH')) {
+	exit;
+}
+
 /**
  * Fired during plugin deactivation.
  *
