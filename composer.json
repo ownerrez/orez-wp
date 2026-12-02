@@ -15,5 +15,9 @@
     },
     "config": {
         "vendor-dir": "ownerrez/lib"
+    },
+    "scripts": {
+        "post-install-cmd": "@php build/strip-lib.php",
+        "post-update-cmd": "@php build/strip-lib.php"
     }
 }

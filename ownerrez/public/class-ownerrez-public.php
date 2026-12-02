@@ -10,6 +10,10 @@
  * @subpackage OwnerRez/public
  */
 
+if (!defined('ABSPATH')) {
+	exit;
+}
+
 /**
  * The public-facing functionality of the plugin.
  *
@@ -99,46 +103,66 @@ class OwnerRez_Public {
 
 	}
 
+    /**
+     * Returns "clear-transients" when the request path is the cache-clear webhook, or null so WordPress routes the request.
+     *
+     * Sites registered before 1.3.1 stored wp_guess_url() . "/ownerrez", and newer ones store home_url('/ownerrez'),
+     * so the webhook answers under both the home and site URL bases, plus the bare /ownerrez/clear-transients a root install received.
+     */
+    private function get_webhook_name() {
+        if (!isset($_SERVER["REQUEST_URI"]) || !is_string($_SERVER["REQUEST_URI"]))
+            return null;
+
+        $path = wp_parse_url(wp_unslash($_SERVER["REQUEST_URI"]), PHP_URL_PATH);
+
+        if (!is_string($path) || $path === '')
+            return null;
+
+        $path = untrailingslashit($path);
+
+        $webhookPaths = array_filter(array(
+            '/ownerrez/clear-transients',
+            wp_parse_url(home_url('/ownerrez/clear-transients'), PHP_URL_PATH),
+            wp_parse_url(site_url('/ownerrez/clear-transients'), PHP_URL_PATH),
+        ));
+
+        return in_array($path, $webhookPaths, true) ? 'clear-transients' : null;
+    }
+
     public function webhook() {
-        if(substr($_SERVER["REQUEST_URI"], 0, strlen('/ownerrez/')) === '/ownerrez/') {
-            $webhook = trim(preg_split("/ownerrez/", $_SERVER["REQUEST_URI"])[1], " \t\r\n/");
+        $webhook = $this->get_webhook_name();
 
-            $result = new stdClass();
+        if ($webhook === null)
+            return;
 
-            if ($webhook === "clear-transients") {
-                $result->authorized = false;
-                $result->succeeded = false;
+        nocache_headers();
+        send_nosniff_header();
 
-                $token = $_SERVER['PHP_AUTH_PW'];
-                $expected = get_option('ownerrez_webhookToken', null);
+        $result = new stdClass();
+        $result->authorized = false;
+        $result->succeeded = false;
 
-                // verify username and token
-                if (!isset($_SERVER['PHP_AUTH_PW']) || !hash_equals($expected, $token)) {
-                    header('WWW-Authenticate: Basic');
-                    header('HTTP/1.0 401 Unauthorized');
-                }
-                else {
-                    $result->authorized = true;
+        $token = isset($_SERVER['PHP_AUTH_PW']) && is_string($_SERVER['PHP_AUTH_PW']) ? $_SERVER['PHP_AUTH_PW'] : '';
+        $expected = get_option('ownerrez_webhookToken', '');
 
-                    try {
-                        $this->clear_transients();
-                        $result->succeeded = true;
-                    }
-                    catch (Exception $ex) {
-                        header('HTTP/1.0 500 Internal Server Error');
-                        $result->exception = $ex->getMessage();
-                    }
-                }
-            }
-            else
-            {
-                header('HTTP/1.0 404 Not Found');
-                $result->exception = "Unknown webhook: " . $webhook;
-            }
-
-            echo json_encode($result);
-            exit();
+        // verify the token
+        if (!is_string($expected) || $expected === '' || $token === '' || !hash_equals($expected, $token)) {
+            header('WWW-Authenticate: Basic');
+            wp_send_json($result, 401);
         }
+
+        $result->authorized = true;
+
+        try {
+            $this->clear_transients();
+            $result->succeeded = true;
+        }
+        catch (Throwable $ex) {
+            error_log("OwnerRez: " . $ex->getMessage());
+            wp_send_json($result, 500);
+        }
+
+        wp_send_json($result, 200);
     }
 
     function clear_transients()
@@ -176,7 +200,7 @@ class OwnerRez_Public {
 
         return array_map(function ($key) {
             // Remove '_transient_' from the option name.
-            return ltrim($key['option_name'], '_transient_');
+            return substr($key['option_name'], strlen('_transient_'));
         }, $keys);
     }
 }

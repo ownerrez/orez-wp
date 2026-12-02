@@ -13,6 +13,10 @@ jobs:
     - name: Install dependencies
       uses: php-actions/composer@v2
       id: composer
+    - name: Check library files that don't ship were removed
+      run: |
+        # composer's post-install-cmd (build/strip-lib.php) removes them inside the composer container
+        if [ -e ownerrez/lib/ownerrez/orez-api/test ]; then echo "orez-api test folder is still present" >&2; exit 1; fi
     - name: Commit lib folder (but don't push)
       run: |
         git config --global user.email "dev+codebot@ownerrez.com" &&
