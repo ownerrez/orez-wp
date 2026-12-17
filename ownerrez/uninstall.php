@@ -35,3 +35,4 @@ delete_option("ownerrez_username");
 delete_option("ownerrez_token");
 delete_option("ownerrez_externalSiteId");
 delete_option("ownerrez_externalSiteName");
+delete_option("ownerrez_webhookToken");
