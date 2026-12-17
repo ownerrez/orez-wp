@@ -1,7 +1,7 @@
 === OwnerRez ===
 Contributors: ownerrez
 Requires at least: 5.4
-Tested up to: 6.9.1
+Tested up to: 7.1
 Requires PHP: 7.4
 Stable tag: 1.3.1
 License: MIT
@@ -33,6 +33,7 @@ Please submit questions or problems to [help@ownerrez.com](mailto:help@ownerrez.
 
 == Changelog ==
 = 1.3.1 =
+- Tested with WordPress through version 7.1
 - Improved input and output handling on the settings page, in shortcodes and in the cache webhook.
 - The Personal Access Token field on the settings page is now left blank; leave it blank when saving to keep the saved token. Enter the token again when you change the username or the API Root Url.
 - Shortcode errors show visitors a short message; administrators still see the details.
